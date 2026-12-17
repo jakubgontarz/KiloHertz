@@ -51,3 +51,29 @@ input[type='range'].studio-slider::-webkit-slider-thumb {
 input[type='range'].studio-slider:hover::-webkit-slider-thumb {
   transform: scale(1.2);
 }
+
+/* Score timeline horizontal scrollbar */
+.score-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 #090b10;
+}
+
+.score-scrollbar::-webkit-scrollbar {
+  height: 10px;
+}
+
+.score-scrollbar::-webkit-scrollbar-track {
+  background: #090b10;
+  border-top: 1px solid rgba(30, 41, 59, 0.85);
+}
+
+.score-scrollbar::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 9999px;
+  border: 2px solid #090b10;
+}
+
+.score-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+

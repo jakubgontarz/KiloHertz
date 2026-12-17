@@ -15,8 +15,12 @@ import {
   ProgressionStepTemplate,
   SCALES,
   SONG_STRUCTURES,
-  TRACK_TITLE_ADJECTIVES,
-  TRACK_TITLE_NOUNS,
+  TITLE_ADJECTIVES,
+  TITLE_CONNECTORS,
+  TITLE_NOUNS,
+  TitleAdjectiveEntry,
+  TitleConnectorEntry,
+  TitleNounEntry,
 } from './databases';
 import {
   ChordEvent,
@@ -123,6 +127,155 @@ function randInt(rng: Rng, min: number, maxInclusive: number): number {
 
 function pick<T>(rng: Rng, arr: readonly T[]): T {
   return arr[Math.floor(rng() * arr.length)];
+}
+
+function pickWeightedTitleWord<T extends {moods: readonly string[] | 'universal'}>(
+  rng: Rng,
+  candidates: readonly T[],
+  moodId: MoodId
+): T {
+  const moodSpecific =
+    moodId === 'random'
+      ? []
+      : candidates.filter((item) => Array.isArray(item.moods) && item.moods.includes(moodId));
+  const universal = candidates.filter((item) => item.moods === 'universal');
+
+  if (moodSpecific.length > 0 && rng() < 0.76) {
+    return pick(rng, moodSpecific);
+  }
+  const combined = [...moodSpecific, ...universal];
+  if (combined.length > 0) {
+    return pick(rng, combined);
+  }
+  return pick(rng, candidates);
+}
+
+function titleWordsConflict(
+  a: {word: string; group?: string},
+  b: {word: string; group?: string}
+): boolean {
+  if (a.word.toLowerCase() === b.word.toLowerCase()) return true;
+  if (a.group && b.group && a.group === b.group) return true;
+  return false;
+}
+
+const NON_TANGIBLE_WITH_SUBJECTS = new Set([
+  'Echo',
+  'Signal',
+  'Pulse',
+  'Chord',
+  'Frequency',
+  'Spectrum',
+  'Whisper',
+  'Heartbeat',
+]);
+
+function isConnectorValidForPair(
+  conn: TitleConnectorEntry,
+  subject: TitleNounEntry,
+  target: TitleNounEntry
+): boolean {
+  if (titleWordsConflict(subject, target)) return false;
+  if (!conn.allowedTargetKinds.includes(target.kind)) return false;
+
+  if (conn.requireConcreteSubject) {
+    if (subject.kind !== 'place' && subject.kind !== 'object') return false;
+    if (NON_TANGIBLE_WITH_SUBJECTS.has(subject.word)) return false;
+  }
+
+  if (conn.requireSurface && !target.onSurface) return false;
+  if (conn.requireSpatial && !target.spatial) return false;
+  if (conn.prep === 'in' && conn.article === 'bare' && target.kind === 'plural' && !target.spatial) {
+    return false;
+  }
+
+  if (conn.article === 'bare') return Boolean(target.bare);
+  if (conn.article === 'the') return !target.noThe;
+  if (conn.article === 'indefinite') return Boolean(target.countable);
+  return false;
+}
+
+function formatConnectorPhrase(
+  conn: TitleConnectorEntry,
+  nextWordAn: boolean | undefined
+): string {
+  if (conn.article === 'indefinite') {
+    return `${conn.prep} ${nextWordAn ? 'an' : 'a'}`;
+  }
+  return conn.prep;
+}
+
+function generateProceduralEnglishTitle(rng: Rng, moodId: MoodId): string {
+  const formRoll = rng();
+  const form: 'A_prep_B_A' | 'A_and_A' | 'B_A' | 'B_A_prep_A' | 'A_prep_A' =
+    formRoll < 0.25
+      ? 'A_prep_B_A'
+      : formRoll < 0.42
+        ? 'A_and_A'
+        : formRoll < 0.60
+          ? 'B_A'
+          : formRoll < 0.81
+            ? 'B_A_prep_A'
+            : 'A_prep_A';
+
+  const noun1 = pickWeightedTitleWord<TitleNounEntry>(rng, TITLE_NOUNS, moodId);
+
+  if (form === 'B_A') {
+    const validAdjs = TITLE_ADJECTIVES.filter((adj) => !titleWordsConflict(adj, noun1));
+    const adj = pickWeightedTitleWord<TitleAdjectiveEntry>(rng, validAdjs, moodId);
+    return `${adj.word} ${noun1.word}`;
+  }
+
+  if (form === 'A_and_A') {
+    const validNouns2 = TITLE_NOUNS.filter((n) => !titleWordsConflict(noun1, n));
+    const noun2 = pickWeightedTitleWord<TitleNounEntry>(rng, validNouns2, moodId);
+    return `${noun1.word} and ${noun2.word}`;
+  }
+
+  // Connector-based forms: A <prep> B A, B A <prep> A, A <prep> A
+  const pairCandidates: Array<{conn: TitleConnectorEntry; target: TitleNounEntry}> = [];
+  for (const conn of TITLE_CONNECTORS) {
+    for (const target of TITLE_NOUNS) {
+      if (isConnectorValidForPair(conn, noun1, target)) {
+        pairCandidates.push({conn, target});
+      }
+    }
+  }
+
+  // Pick target noun first weighted by mood among reachable targets, then pick a valid connector
+  const reachableTargetsMap = new Map<string, TitleNounEntry>();
+  for (const item of pairCandidates) {
+    reachableTargetsMap.set(item.target.word, item.target);
+  }
+  const reachableTargets = Array.from(reachableTargetsMap.values());
+  const noun2 = pickWeightedTitleWord<TitleNounEntry>(rng, reachableTargets, moodId);
+
+  const validConnectors = pairCandidates
+    .filter((item) => item.target.word === noun2.word)
+    .map((item) => item.conn);
+  const connector = pick(rng, validConnectors);
+
+  if (form === 'A_prep_A') {
+    const link = formatConnectorPhrase(connector, noun2.an);
+    return `${noun1.word} ${link} ${noun2.word}`;
+  }
+
+  if (form === 'B_A_prep_A') {
+    const validAdjs = TITLE_ADJECTIVES.filter(
+      (adj) => !titleWordsConflict(adj, noun1) && !titleWordsConflict(adj, noun2)
+    );
+    const adj = pickWeightedTitleWord<TitleAdjectiveEntry>(rng, validAdjs, moodId);
+    const link = formatConnectorPhrase(connector, noun2.an);
+    return `${adj.word} ${noun1.word} ${link} ${noun2.word}`;
+  }
+
+  // form === 'A_prep_B_A'
+  const validAdjs = TITLE_ADJECTIVES.filter(
+    (adj) => !titleWordsConflict(adj, noun1) && !titleWordsConflict(adj, noun2)
+  );
+  const adj = pickWeightedTitleWord<TitleAdjectiveEntry>(rng, validAdjs, moodId);
+  const link = formatConnectorPhrase(connector, adj.an);
+  return `${noun1.word} ${link} ${adj.word} ${noun2.word}`;
 }
 
 export function midiToFreq(midi: number): number {
@@ -3707,7 +3860,7 @@ export function generateProceduralTrack(
   const tailDuration = 4.6;
   const totalDuration = musicDuration + tailDuration;
 
-  const title = `${pick(rng, TRACK_TITLE_ADJECTIVES)} ${pick(rng, TRACK_TITLE_NOUNS)}`;
+  const title = generateProceduralEnglishTitle(rng, mood.id);
 
   return {
     seed,
